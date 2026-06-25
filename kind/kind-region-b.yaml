@@ -1,0 +1,10 @@
+# Cluster kind "region-b" — simule la région secondaire (ex: europe-west9)
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: region-b
+networking:
+  podSubnet: "10.120.0.0/16"
+  serviceSubnet: "10.125.0.0/16"
+nodes:
+  - role: control-plane
+  - role: worker

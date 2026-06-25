@@ -1,0 +1,57 @@
+# pgEdge Helm chart (v0.2+) — Région B
+# Second déploiement : les certificats issus de la région A ont été copiés
+# au préalable (cf. scripts/04-copy-certs.sh), donc provisionCerts: false.
+# C'est ce déploiement qui initialise la configuration Spock sur TOUS les
+# nodes (initSpock: true).
+pgEdge:
+  appName: pgedge
+
+  # --- Mécanique multi-cluster ---
+  initSpock: true         # le job init-spock configure n1 ET n2
+  provisionCerts: false   # certs copiés depuis la région A
+
+  nodes:
+    - name: n2
+      hostname: n2.pgedge.local
+      internalHostname: pgedge-n2-rw
+      clusterSpec:
+        instances: 3
+        postgresql:
+          synchronous:
+            method: any
+            number: 1
+            dataDurability: required
+
+  externalNodes:
+    - name: n1
+      hostname: n1.pgedge.local
+
+  # Le LB doit exister AVANT le job init-spock (cf. values-region-a.yaml)
+  extraResources:
+    - apiVersion: v1
+      kind: Service
+      metadata:
+        name: pgedge-n2-external
+        annotations:
+          metallb.universe.tf/loadBalancerIPs: 172.18.255.220
+      spec:
+        type: LoadBalancer
+        selector:
+          cnpg.io/cluster: pgedge-n2
+          cnpg.io/instanceRole: primary
+        ports:
+          - name: postgres
+            port: 5432
+            targetPort: 5432
+
+  clusterSpec:
+    storage:
+      size: 2Gi
+    certificates:
+      serverAltDNSNames:
+        - n2.pgedge.local
+    monitoring:
+      enablePodMonitor: true
+      customQueriesConfigMap:
+        - name: pgedge-spock-queries
+          key: queries.yaml

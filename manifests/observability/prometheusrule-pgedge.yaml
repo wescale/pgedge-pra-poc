@@ -1,0 +1,59 @@
+# Alertes orientées PRA : lag de réplication (RPO) et santé de la topologie Spock.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: pgedge-pra-alerts
+  namespace: pgedge
+  labels:
+    release: monitoring   # adapter au label attendu par votre kube-prometheus-stack
+spec:
+  groups:
+    - name: pgedge-spock
+      rules:
+        - alert: SpockSubscriptionDisabled
+          expr: cnpg_spock_subscriptions_enabled == 0
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: "Souscription Spock {{ $labels.subscription }} désactivée"
+            description: >-
+              La réplication active-active est interrompue : les écritures
+              locales ne sont plus propagées. RPO en dégradation continue.
+
+        - alert: SpockReplicationSlotInactive
+          expr: cnpg_spock_replication_slots_active == 0
+          for: 5m
+          labels: { severity: critical }
+          annotations:
+            summary: "Slot logique {{ $labels.slot_name }} inactif"
+            description: >-
+              Aucun walsender ne consomme ce slot : la région distante est
+              probablement injoignable. Le WAL s'accumule localement.
+
+        - alert: SpockRetainedWALHigh
+          expr: cnpg_spock_replication_slots_retained_wal_bytes > 1e9
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: "WAL retenu > 1 Gio sur {{ $labels.slot_name }}"
+            description: >-
+              Lag de réplication important ou région distante hors-ligne.
+              Risque de saturation du volume PGDATA si la situation persiste.
+
+        - alert: SpockApplyLagHigh
+          expr: cnpg_spock_apply_lag_last_commit_age_seconds > 60
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "Lag d'application > 60s depuis {{ $labels.origin_name }}"
+            description: >-
+              Les transactions du node distant mettent plus d'une minute à
+              être appliquées. RPO effectif dégradé.
+
+        - alert: CNPGClusterNotHealthy
+          expr: cnpg_pg_replication_streaming_replicas < 2
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "HA intra-région dégradée sur {{ $labels.cluster }}"
+            description: "Moins de 2 standbys en streaming sur le cluster CNPG."

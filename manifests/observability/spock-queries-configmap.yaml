@@ -1,0 +1,56 @@
+# Requêtes custom pour l'exporter Prometheus natif de CNPG (port 9187).
+# Référencé dans les values Helm via clusterSpec.monitoring.customQueriesConfigMap.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pgedge-spock-queries
+  namespace: pgedge
+  labels:
+    cnpg.io/reload: "true"
+data:
+  queries.yaml: |
+    spock_subscriptions:
+      query: |
+        SELECT sub_name AS subscription,
+               CASE WHEN sub_enabled THEN 1 ELSE 0 END AS enabled
+        FROM spock.subscription
+      metrics:
+        - subscription:
+            usage: "LABEL"
+            description: "Nom de la souscription Spock"
+        - enabled:
+            usage: "GAUGE"
+            description: "Souscription Spock active (1) ou désactivée (0)"
+
+    spock_replication_slots:
+      query: |
+        SELECT slot_name,
+               CASE WHEN active THEN 1 ELSE 0 END AS active,
+               COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn), 0)
+                 AS retained_wal_bytes
+        FROM pg_replication_slots
+        WHERE slot_type = 'logical'
+      metrics:
+        - slot_name:
+            usage: "LABEL"
+            description: "Nom du slot de réplication logique"
+        - active:
+            usage: "GAUGE"
+            description: "Slot consommé par un walsender (1) ou orphelin (0)"
+        - retained_wal_bytes:
+            usage: "GAUGE"
+            description: "WAL retenu par le slot (octets) — proxy du lag/RPO"
+
+    spock_apply_lag:
+      query: |
+        SELECT origin_name,
+               COALESCE(EXTRACT(EPOCH FROM (now() - commit_timestamp)), 0)
+                 AS last_commit_age_seconds
+        FROM spock.lag_tracker
+      metrics:
+        - origin_name:
+            usage: "LABEL"
+            description: "Node d'origine des transactions répliquées"
+        - last_commit_age_seconds:
+            usage: "GAUGE"
+            description: "Âge du dernier commit appliqué depuis ce node (s)"

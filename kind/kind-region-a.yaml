@@ -1,0 +1,17 @@
+# Cluster kind "region-a" — simule la région primaire (ex: europe-west1)
+# Les deux clusters kind partagent le réseau Docker "kind",
+# ce qui permet la connectivité inter-clusters via MetalLB.
+#
+# NB : 2 nodes suffisent (l'anti-affinité CNPG est en "preferred").
+# Avant de monter à 3+, augmenter les limites inotify de l'hôte :
+#   sysctl fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=512
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: region-a
+networking:
+  # Plages disjointes de region-b pour éviter tout chevauchement
+  podSubnet: "10.110.0.0/16"
+  serviceSubnet: "10.115.0.0/16"
+nodes:
+  - role: control-plane
+  - role: worker

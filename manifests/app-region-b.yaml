@@ -1,0 +1,71 @@
+# Application de test — Région B (connectée au node local n2)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: poc-app
+  namespace: pgedge
+  labels: { app: poc-app }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: poc-app }
+  template:
+    metadata:
+      labels: { app: poc-app }
+    spec:
+      # libpq exige une clé privée en 0600 appartenant à l'utilisateur :
+      # un initContainer copie les certs du secret vers un emptyDir.
+      initContainers:
+        - name: prepare-certs
+          image: busybox:1.37
+          command:
+            - sh
+            - -c
+            - |
+              cp /in/tls.crt /in/tls.key /certs/ &&
+              cp /ca/ca.crt /certs/ca.crt &&
+              chmod 0600 /certs/tls.key && chown 1000:1000 /certs/*
+          volumeMounts:
+            - { name: app-client-cert, mountPath: /in, readOnly: true }
+            - { name: server-ca, mountPath: /ca, readOnly: true }
+            - { name: certs, mountPath: /certs }
+      containers:
+        - name: app
+          image: pgedge-poc-app:1.0.0   # buildée localement, chargée via `kind load`
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: REGION
+              value: region-b
+            - name: PG_DSN
+              value: >-
+                host=pgedge-n2-rw port=5432 dbname=app user=app
+                sslmode=verify-ca
+                sslcert=/certs/tls.crt sslkey=/certs/tls.key
+                sslrootcert=/certs/ca.crt
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 5
+          volumeMounts:
+            - { name: certs, mountPath: /certs, readOnly: true }
+      volumes:
+        - name: app-client-cert
+          secret: { secretName: app-client-cert }
+        - name: server-ca
+          secret: { secretName: pgedge-n2-ca }   # CA serveur du cluster CNPG n2
+        - name: certs
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: poc-app
+  namespace: pgedge
+spec:
+  type: NodePort
+  selector: { app: poc-app }
+  ports:
+    - port: 8080
+      targetPort: 8080
+      nodePort: 30080

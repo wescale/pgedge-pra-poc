@@ -1,0 +1,68 @@
+# pgEdge Helm chart (v0.2+) — Région A
+# Premier déploiement : on provisionne les certificats (provisionCerts: true)
+# mais on N'initialise PAS Spock (initSpock: false) car n2 n'existe pas encore.
+pgEdge:
+  appName: pgedge
+
+  # --- Mécanique multi-cluster ---
+  initSpock: false        # Spock sera initialisé depuis la région B
+  provisionCerts: true    # cert-manager émet la CA cliente + certs ici
+
+  nodes:
+    - name: n1
+      # Hostname "externe" utilisé dans les DSN de réplication Spock
+      # (résolu via CoreDNS custom -> IP MetalLB 172.18.255.200)
+      hostname: n1.pgedge.local
+      # Service cluster-local utilisé par le job init-spock pour les
+      # health-checks internes
+      internalHostname: pgedge-n1-rw
+      clusterSpec:
+        instances: 3                 # 1 primaire + 2 standbys (HA intra-région)
+        postgresql:
+          synchronous:               # réplication synchrone INTRA-région
+            method: any
+            number: 1
+            dataDurability: required
+
+  # Nodes gérés par un autre cluster Kubernetes : déclarés ici pour que
+  # Spock connaisse la topologie complète.
+  externalNodes:
+    - name: n2
+      hostname: n2.pgedge.local
+
+  # IMPORTANT : le LB exposant le primaire est déclaré ICI (et non appliqué
+  # après coup) pour qu'il existe AVANT le job init-spock, qui se connecte
+  # aux nodes via leur hostname externe.
+  extraResources:
+    - apiVersion: v1
+      kind: Service
+      metadata:
+        name: pgedge-n1-external
+        annotations:
+          metallb.universe.tf/loadBalancerIPs: 172.18.255.200
+      spec:
+        type: LoadBalancer
+        selector:
+          cnpg.io/cluster: pgedge-n1
+          cnpg.io/instanceRole: primary
+        ports:
+          - name: postgres
+            port: 5432
+            targetPort: 5432
+
+  # --- Spec CNPG commune à tous les nodes de ce cluster ---
+  clusterSpec:
+    storage:
+      size: 2Gi
+    # SANs additionnels pour que la vérification TLS passe sur le
+    # hostname externe de réplication.
+    certificates:
+      serverAltDNSNames:
+        - n1.pgedge.local
+    # Observabilité : active le PodMonitor CNPG (nécessite les CRDs
+    # prometheus-operator, cf. kube-prometheus-stack)
+    monitoring:
+      enablePodMonitor: true
+      customQueriesConfigMap:
+        - name: pgedge-spock-queries
+          key: queries.yaml
